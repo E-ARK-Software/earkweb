@@ -92,6 +92,23 @@ public_base_url = _conf_public_base_url.rstrip('/') if _conf_public_base_url els
 package_access_url_pattern = "%s/access/package/$packageid/" % public_base_url
 package_download_url_pattern = "%s$dataassetid/" % package_access_url_pattern
 
+# Internal nginx location used to hand file downloads over to nginx with
+# X-Accel-Redirect, so that the bytes never pass through a uwsgi worker. nginx
+# then serves the file itself, with byte range support and without occupying the
+# application for the duration of the transfer. It requires a matching internal
+# location in the nginx configuration, for example:
+#
+#     location /protected-storage/ {
+#         internal;
+#         alias /path/to/storage/;
+#     }
+#
+# where the alias is config_path_storage. Left empty, files are streamed by the
+# application as before, which needs no nginx configuration.
+x_accel_redirect_location = config.get('server', 'x_accel_redirect_location', fallback='').strip()
+if x_accel_redirect_location and not x_accel_redirect_location.endswith('/'):
+    x_accel_redirect_location += '/'
+
 csrf_trusted_origin_csv = config.get('server', 'csrf_trusted_origins')
 csrf_trusted_origins = [field.strip() for field in csrf_trusted_origin_csv.split(',')]
 
@@ -156,7 +173,12 @@ max_submissions_web_client = 50
 
 # size limit for direct file display
 file_size_limit = config.getint('limits', 'config_max_filesize_viewer')
+# Largest file the repository hands out over HTTP.
 config_max_http_download = config.getint('limits', 'config_max_http_download')
+# Largest file accepted on upload. Kept separate from the download limit, which
+# an archive normally wants to set much higher than what it accepts from clients.
+config_max_upload_size = config.getint('limits', 'config_max_upload_size',
+                                       fallback=config_max_http_download)
 
 # access
 dip_download_base_url = config.get('access', 'dip_download_base_url')

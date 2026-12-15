@@ -48,7 +48,7 @@ from config.configuration import documentation_directory, representations_direct
     package_access_url_pattern, repo_id, repo_title, repo_description, repo_catalogue_issued, \
     repo_catalogue_modified, \
     verify_certificate, django_backend_service_api_url, metadata_directory, django_backend_service_url, \
-    django_service_url, accepted_identifier_examples, config_max_http_download, public_base_url
+    django_service_url, accepted_identifier_examples, config_max_upload_size, public_base_url
 from eatb.utils.fileutils import to_safe_filename
 from config.configuration import config_path_work, config_path_reception
 from config.configuration import identifier_pattern
@@ -397,7 +397,9 @@ def upload_packaged_sip(request):
     else:
         template = loader.get_template('submission/upload_data_packages.html')
     context = {
-        "max_upload_file_size": config_max_http_download,
+        "max_upload_file_size": config_max_upload_size,
+        # The file input plugin expresses its limit in kilobytes, not bytes.
+        "max_upload_file_size_kb": config_max_upload_size // 1024,
         "flower_service_url": flower_service_url,
         "django_service_url": django_service_url,        
     }

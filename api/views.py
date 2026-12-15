@@ -45,8 +45,10 @@ from taskbackend.ip_state import IpState
 from taskbackend.tasks import aip_indexing, \
     delete_representation_data_from_workdir, \
     sip_package
+from urllib.parse import quote
 from config.configuration import config_path_work, config_path_storage, config_path_reception, file_size_limit, \
     representations_directory, config_max_http_download, node_namespace_id, default_org
+from config.configuration import x_accel_redirect_location
 from rest_framework.views import APIView
 from rest_framework import status
 from rest_framework import parsers
@@ -514,17 +516,66 @@ def do_storage_file_resource(request, identifier, ip_sub_file_path):
             if not request.user.is_authenticated:
                 return HttpResponse(status=401)
 
-    if request.method == 'HEAD':
-        if not os.path.exists(file_path):
-            return HttpResponse(status=404)
+    if not os.path.exists(file_path):
+        return HttpResponse(status=404)
+    if not os.path.isfile(file_path):
+        return HttpResponseBadRequest("Not a file")
 
+    # The size limit applies to HEAD as well: answering 200 with a Content-Length
+    # for a file that GET then refuses makes harvesters queue downloads that
+    # cannot succeed.
+    file_size = fsize(file_path)
+    if file_size > config_max_http_download:
+        return HttpResponseForbidden(
+            "Size of requested file exceeds limit (file size %d > %d)" % (file_size, config_max_http_download))
+
+    if request.method == 'HEAD':
         response = HttpResponse()
-        mime_type, _ = mimetypes.guess_type(file_path)
-        response['Content-Type'] = mime_type or 'application/octet-stream'
-        response['Content-Length'] = os.path.getsize(file_path)
+        response['Content-Type'] = get_mime_type(file_path)
+        response['Content-Length'] = file_size
+        if x_accel_redirect_location:
+            # nginx serves the body for GET and honours Range when it does.
+            response['Accept-Ranges'] = 'bytes'
         return response
 
     return read_file(file_path)
+
+
+def x_accel_response(file_path, mime, as_attachment=False):
+    """
+    Build a response that hands a file over to nginx via X-Accel-Redirect.
+
+    The body is produced by nginx, not by this process, so the worker is free as
+    soon as the response is returned and nginx can honour byte range requests.
+
+    Parameters:
+    file_path (str): Absolute path of the file, which has to be inside config_path_storage.
+    mime (str): Content type to report.
+    as_attachment (bool): Offer the file as a download rather than inline.
+
+    Returns:
+    HttpResponse: The response carrying the X-Accel-Redirect header, or None when
+                  the file lies outside the storage area and cannot be mapped.
+    """
+    storage_root = os.path.abspath(config_path_storage)
+    absolute = os.path.abspath(file_path)
+    if os.path.commonpath([storage_root, absolute]) != storage_root:
+        # Only the storage area is exposed through the internal nginx location.
+        logger.warning("Not handing %s to nginx: outside the storage area", absolute)
+        return None
+
+    relative = os.path.relpath(absolute, storage_root)
+    response = HttpResponse()
+    # Each path segment is quoted separately so that the separators survive.
+    response['X-Accel-Redirect'] = x_accel_redirect_location + '/'.join(
+        quote(part) for part in relative.split(os.sep))
+    response['Content-Type'] = mime
+    if as_attachment:
+        response['Content-Disposition'] = "attachment; filename=%s" % os.path.basename(file_path)
+    # nginx determines the length and the range handling itself, so the empty
+    # body of this response must not be reported as the file's length.
+    del response['Content-Length']
+    return response
 
 
 def read_file(file_path):
@@ -549,15 +600,24 @@ def read_file(file_path):
             return HttpResponseForbidden(
                 "Size of requested file exceeds limit (file size %d > %d)" % (file_size, config_max_http_download))
 
-        if file_path.lower().endswith(('.tar', '.tar.gz', 'zip')):
+        as_attachment = file_path.lower().endswith(('.tar', '.tar.gz', 'zip'))
+        is_text = (mime.startswith("text/") or mime.endswith("xml")
+                   or "0=ocfl_object_1.0" in file_path or "inventory.json.sha512" in file_path)
+        # Text small enough to be converted to UTF-8 below has to be produced
+        # here; everything else is better served by nginx when that is set up.
+        transcode = is_text and file_size <= file_size_limit
+
+        if x_accel_redirect_location and not transcode:
+            handed_over = x_accel_response(file_path, mime, as_attachment)
+            if handed_over is not None:
+                return handed_over
+
+        if as_attachment:
             response = FileResponse(open(file_path, 'rb'), content_type=mime, as_attachment=True)
             response['Content-Disposition'] = "attachment; filename=%s" % os.path.basename(file_path)
             return response
 
-        is_text = (mime.startswith("text/") or mime.endswith("xml")
-                   or "0=ocfl_object_1.0" in file_path or "inventory.json.sha512" in file_path)
-
-        if is_text and file_size <= file_size_limit:
+        if transcode:
             mime = "text/xml;charset=utf-8" if mime.endswith("xml") else "text/plain;charset=utf-8"
             with open(file_path, 'rb') as stream:
                 content = stream.read()

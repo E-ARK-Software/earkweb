@@ -42,7 +42,9 @@ django_debug = True
 django_secret_key = #3z0vf5)p_jd##o-y_&g-5yop(fx19f+-egw+2_@44w-kftfqw
 # Public base URL of this repository as reached from outside, including the
 # application path, for example https://earkweb.example.org/earkweb
-public_base_url =
+public_base_url = https://earkweb.example.org/earkweb
+# Hand file downloads over to nginx application.
+x_accel_redirect_location = /protected-storage/
 django_service_protocol = http
 django_service_host = localhost
 django_service_port = 8000
@@ -81,6 +83,9 @@ csrf_trusted_origins = https://localhost:8443,http://localhost:8000
 [limits]
 config_max_filesize_viewer = 4194304
 config_max_http_download = 2147484000
+# Largest file accepted on upload, in bytes. Defaults to config_max_http_download.
+# Note that nginx client_max_body_size has to allow at least as much.
+config_max_upload_size = 2147484000
 
 [web]
 static_root = /var/www/data/earkwebstatic/
