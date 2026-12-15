@@ -20,6 +20,10 @@ default_contact = E-ARK Foundation
 default_contact_email = support@e-ark-foundation.eu
 default_maintainer = E-ARK Foundation
 default_maintainer_email = support@e-ark-foundation.eu
+# Identity reported in the OAI-PMH Identify response. 
+oai_repository_name =
+oai_admin_email =
+oai_earliest_datestamp = 2023-01-01
 is_test_instance = true
 node_namespace_id = eark
 repo_id = eArchiving
@@ -36,6 +40,9 @@ logfile_celery_proc =  /var/log/celery/logfile_celery_proc.log
 [server]
 django_debug = True
 django_secret_key = #3z0vf5)p_jd##o-y_&g-5yop(fx19f+-egw+2_@44w-kftfqw
+# Public base URL of this repository as reached from outside, including the
+# application path, for example https://earkweb.example.org/earkweb
+public_base_url =
 django_service_protocol = http
 django_service_host = localhost
 django_service_port = 8000

@@ -42,6 +42,13 @@ repo_title = config.get('repo', 'repo_title')
 repo_description = config.get('repo', 'repo_description')
 repo_catalogue_issued = config.get('repo', 'repo_catalogue_issued')
 repo_catalogue_modified = config.get('repo', 'repo_catalogue_modified')
+
+# Identity this repository reports in its OAI-PMH Identify response.
+oai_repository_name = config.get('repo', 'oai_repository_name', fallback='').strip() or repo_description
+oai_admin_email = config.get('repo', 'oai_admin_email', fallback='').strip() \
+    or config.get('repo', 'default_contact_email', fallback='')
+# Fallback for the earliest datestamp, used only when the repository is empty.
+oai_earliest_datestamp = config.get('repo', 'oai_earliest_datestamp', fallback='').strip() or '2023-01-01'
 # default values
 default_title = config.get('repo', 'default_title')
 default_description = config.get('repo', 'default_description')
@@ -73,10 +80,16 @@ django_service_protocol = config.get('server', 'django_service_protocol')
 django_service_host = config.get('server', 'django_service_host')
 django_service_port = int(config.get('server', 'django_service_port'))
 django_service_url = build_url(django_service_protocol, django_service_host, django_service_port, app_label)
-package_access_url_pattern = \
-    "%s://%s%s/%s/access/package/$packageid/" % \
-    (django_service_protocol, django_service_host,
-     "" if django_service_port == 80 else ":%s" % django_service_port, app_label)
+
+# Base URL under which this repository is reached from outside. It is what gets
+# written into published metadata (OAI-PMH records, landing page links), so behind
+# a reverse proxy it differs from django_service_url, which says where the
+# application itself listens and is used for calls that stay inside the host.
+# Left empty, it falls back to django_service_url so existing setups are unchanged.
+_conf_public_base_url = config.get('server', 'public_base_url', fallback='').strip()
+public_base_url = _conf_public_base_url.rstrip('/') if _conf_public_base_url else django_service_url
+
+package_access_url_pattern = "%s/access/package/$packageid/" % public_base_url
 package_download_url_pattern = "%s$dataassetid/" % package_access_url_pattern
 
 csrf_trusted_origin_csv = config.get('server', 'csrf_trusted_origins')

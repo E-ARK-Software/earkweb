@@ -3,10 +3,11 @@
 """OAI-PMH module"""
 from django.http import HttpResponse, HttpResponseNotFound, JsonResponse
 from earkweb.models import InformationPackage
-from config.configuration import django_service_url
+from config.configuration import public_base_url
 from config.configuration import solr_core_url
 from eatb.utils.datetime import date_format, current_timestamp
 from config.configuration import representations_directory
+from config.configuration import oai_repository_name, oai_admin_email, oai_earliest_datestamp
 from util.djangoutils import get_user_api_token
 from util.storage_access import read_package_metadata
 import xml.etree.ElementTree as ET
@@ -42,6 +43,24 @@ def harvestable_packages():
     """
     # pylint: disable-next=no-member
     return InformationPackage.objects.exclude(identifier='').exclude(storage_dir='').order_by('id')
+
+
+def earliest_datestamp_value():
+    """
+    Get the datestamp of the oldest harvestable record.
+
+    OAI-PMH requires this to be the earliest datestamp a harvester can encounter,
+    so it is read from the repository rather than fixed in the configuration. The
+    configured value is only used while the repository holds no records yet.
+
+    Returns:
+    str: Date in YYYY-MM-DD form, matching the granularity reported by Identify.
+    """
+    oldest = (harvestable_packages()
+              .order_by('created')
+              .values_list('created', flat=True)
+              .first())
+    return oldest.strftime('%Y-%m-%d') if oldest else oai_earliest_datestamp
 
 
 def oai_pmh(request):
@@ -82,15 +101,15 @@ def identify():
 
     identify = ET.SubElement(root, 'Identify')
     repository_name = ET.SubElement(identify, 'repositoryName')
-    repository_name.text = 'Example Repository'
+    repository_name.text = oai_repository_name
     base_url = ET.SubElement(identify, 'baseURL')
-    base_url.text = "%s/oai" % django_service_url
+    base_url.text = "%s/oai" % public_base_url
     protocol_version = ET.SubElement(identify, 'protocolVersion')
     protocol_version.text = '2.0'
     admin_email = ET.SubElement(identify, 'adminEmail')
-    admin_email.text = 'support@e-ark-foundation.eu'
+    admin_email.text = oai_admin_email
     earliest_datestamp = ET.SubElement(identify, 'earliestDatestamp')
-    earliest_datestamp.text = '2023-01-01'
+    earliest_datestamp.text = earliest_datestamp_value()
     deleted_record = ET.SubElement(identify, 'deletedRecord')
     deleted_record.text = 'no'
     granularity = ET.SubElement(identify, 'granularity')
@@ -312,7 +331,7 @@ where:
         # Add link to the landing page
         resource_wrap = ET.SubElement(descriptive_metadata, ET.QName(lido_ns, 'resourceWrap'))
 
-        landing_page = f"{django_service_url}/access/{identifier}/"
+        landing_page = f"{public_base_url}/access/{identifier}/"
         resource_set = ET.SubElement(resource_wrap, ET.QName(lido_ns, 'resourceSet'))
         ET.SubElement(resource_set, ET.QName(lido_ns, 'resourceID')).text = identifier
 
@@ -357,7 +376,7 @@ where:
                         ET.SubElement(resource, ET.QName(eark_ns, 'durationSeconds')).text = str(file_data.get('durationSeconds', 'Unknown'))
 
                     # Construct the full file URL.
-                    file_url = (f"{django_service_url}/api/ips/{identifier}/file-resource/"
+                    file_url = (f"{public_base_url}/api/ips/{identifier}/file-resource/"
                                 f"{representations_directory}/{rep_id}/data/{file_path}/")
                     ET.SubElement(resource, ET.QName(lido_ns, 'resourceRepresentation')).text = file_url
 
