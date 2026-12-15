@@ -26,6 +26,7 @@ from eatb.utils.fileutils import fsize, get_mime_type, read_file_content, list_f
 from eatb.utils.randomutils import randomword
 from pairtree import ObjectNotFoundException
 from rest_framework.authentication import SessionAuthentication, BasicAuthentication, TokenAuthentication
+from rest_framework.authtoken.models import Token
 from rest_framework.decorators import api_view, authentication_classes, permission_classes, renderer_classes
 from rest_framework.exceptions import ParseError
 from rest_framework.parsers import JSONParser
@@ -54,6 +55,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from uuid import uuid4
 from rest_framework import generics
 from util.djangoutils import check_required_params, get_unused_identifier
+from util.storage_access import resolve_storage_path, read_package_metadata, is_public_access
 
 logger = logging.getLogger(__name__)
 
@@ -485,46 +487,24 @@ def do_storage_file_resource(request, identifier, ip_sub_file_path):
         urn%2Buuid%2B42658bbd-a76f-46f5-85da-f0ad2bed94dc.tar
 
     """
-    logger.info("do_storage_file_resource: Starting for identifier=%s, path=%s", identifier, ip_sub_file_path)
-    dpts = PairtreeStorage(config_path_storage)
-    package_id = from_safe_filename(identifier)
-    
-    logger.info("do_storage_file_resource: Calling curr_version")
-    version = dpts.curr_version(package_id).replace("-", "0")
-    logger.info("do_storage_file_resource: curr_version is %s", version)
-    
-    access_path = os.path.join(make_storage_data_directory_path(package_id, config_path_storage))
-    aip_root__path = os.path.join(make_storage_data_directory_path(package_id, config_path_storage))
-    
+    logger.debug("do_storage_file_resource: identifier=%s, path=%s", identifier, ip_sub_file_path)
+    access_path, version = resolve_storage_path(identifier)
+
     if ip_sub_file_path == "inventory.json":
-        file_path = os.path.join(aip_root__path, ip_sub_file_path)
+        file_path = os.path.join(access_path, ip_sub_file_path)
     else:
         version_pattern = re.compile(r'^v\d{5}')
         if bool(version_pattern.match(ip_sub_file_path)):
             file_path = os.path.join(access_path, ip_sub_file_path)
         else:
             file_path = os.path.join(access_path, version, ip_sub_file_path)
-    
-    is_public = False
-    metadata_file = os.path.join(access_path, version, "metadata/metadata.json")
-    
-    logger.info("do_storage_file_resource: Checking if metadata.json exists")
-    if not os.path.exists(metadata_file):
-        return JsonResponse({"error": "Metadata file not found"}, status=404)
-        
-    logger.info("do_storage_file_resource: Loading metadata.json")
-    with open(metadata_file, "r", encoding="utf-8") as f:
-        metadata = json.load(f)
-    logger.info("do_storage_file_resource: Loaded metadata.json successfully")
 
-    for repkey, representation in metadata.get("representations", {}).items():
-        file_metadata = representation.get("file_metadata", {})
-        file_key = ip_sub_file_path.replace(f'representations/{repkey}/data/','')
-        if file_key in file_metadata and file_metadata[file_key].get("isPublicAccess", False):
-            is_public = True
-            break
-            
-    logger.info("do_storage_file_resource: is_public is %s", is_public)
+    metadata = read_package_metadata(identifier)
+    if metadata is None:
+        return JsonResponse({"error": "Metadata file not found"}, status=404)
+
+    is_public = is_public_access(metadata, ip_sub_file_path)
+    logger.debug("do_storage_file_resource: is_public is %s", is_public)
 
     if not is_public:
         try:
@@ -533,32 +513,17 @@ def do_storage_file_resource(request, identifier, ip_sub_file_path):
         except (IndexError, Token.DoesNotExist):
             if not request.user.is_authenticated:
                 return HttpResponse(status=401)
-    
-    logger.info("do_storage_file_resource: Request method is %s", request.method)
 
     if request.method == 'HEAD':
-        logger.info("do_storage_file_resource: HEAD - checking if file_path exists: %s", file_path)
         if not os.path.exists(file_path):
-            logger.info("do_storage_file_resource: HEAD - file not found")
             return HttpResponse(status=404)
 
-        logger.info("do_storage_file_resource: HEAD - creating HttpResponse")
         response = HttpResponse()
-        
-        logger.info("do_storage_file_resource: HEAD - guessing mime type")
         mime_type, _ = mimetypes.guess_type(file_path)
         response['Content-Type'] = mime_type or 'application/octet-stream'
-
-        logger.info("do_storage_file_resource: HEAD - getting file size")
         response['Content-Length'] = os.path.getsize(file_path)
-        logger.info("do_storage_file_resource: HEAD - got file size: %s", response['Content-Length'])
-
-        response['Accept-Ranges'] = 'bytes'
-
-        logger.info("do_storage_file_resource: HEAD - returning response")
         return response
-        
-    logger.info("do_storage_file_resource: GET - delegating to read_file")
+
     return read_file(file_path)
 
 
@@ -575,48 +540,43 @@ def read_file(file_path):
     try:
         if not os.path.exists(file_path):
             return HttpResponseNotFound("File not found %s" % file_path)
-        elif not os.path.isfile(file_path):
+        if not os.path.isfile(file_path):
             return HttpResponseBadRequest("Not a file")
-        else:
-            file_size = fsize(file_path)
-            mime = get_mime_type(file_path)
-            if file_size > config_max_http_download:
-                return HttpResponseForbidden(
-                    "Size of requested file exceeds limit (file size %d > %d)" % (file_size, config_max_http_download))
-            if file_path.lower().endswith(('.tar', '.tar.gz', 'zip')):
-                stream = open(file_path, 'rb')
-                response = FileResponse(stream, content_type=mime, as_attachment=True)
-                response['Content-Disposition'] = "attachment; filename=%s" % os.path.basename(file_path)
-                return response
-            if file_size <= file_size_limit:
-                if mime.startswith("text/") or mime.endswith("xml") or "0=ocfl_object_1.0" in file_path or "inventory.json.sha512" in file_path:
-                    if mime.endswith("xml"):
-                        mime = "text/xml;charset=utf-8"
-                    else:
-                        mime = "text/plain;charset=utf-8"
-                    stream = open(file_path, 'rb')
-                    bytes = stream.read()
-                    
-                    # Detect encoding and handle fallback
-                    detected = charset_normalizer.detect(bytes)
-                    encoding = detected.get('encoding', 'utf-8')  # Fallback to UTF-8 if detection fails
-                    
-                    if not encoding:
-                        encoding = 'utf-8'  # Ensure a valid encoding is used
-                    
-                    try:
-                        file_content = bytes.decode(encoding).encode('utf-8')
-                    except UnicodeDecodeError as e:
-                        return HttpResponseBadRequest(f"Failed to decode file: {e}")
 
-                    response = HttpResponse(file_content, content_type=mime)
-                else:
-                    stream = open(file_path, 'rb')
-                    response = FileResponse(stream, content_type=mime)
-                return response
-            else:
-                return HttpResponseForbidden("Size of requested file exceeds limit (file size %d > %d)" %
-                                             (file_size, file_size_limit))
+        file_size = fsize(file_path)
+        mime = get_mime_type(file_path)
+        if file_size > config_max_http_download:
+            return HttpResponseForbidden(
+                "Size of requested file exceeds limit (file size %d > %d)" % (file_size, config_max_http_download))
+
+        if file_path.lower().endswith(('.tar', '.tar.gz', 'zip')):
+            response = FileResponse(open(file_path, 'rb'), content_type=mime, as_attachment=True)
+            response['Content-Disposition'] = "attachment; filename=%s" % os.path.basename(file_path)
+            return response
+
+        is_text = (mime.startswith("text/") or mime.endswith("xml")
+                   or "0=ocfl_object_1.0" in file_path or "inventory.json.sha512" in file_path)
+
+        if is_text and file_size <= file_size_limit:
+            mime = "text/xml;charset=utf-8" if mime.endswith("xml") else "text/plain;charset=utf-8"
+            with open(file_path, 'rb') as stream:
+                content = stream.read()
+
+            # Detect encoding and handle fallback
+            detected = charset_normalizer.detect(content)
+            encoding = detected.get('encoding', 'utf-8')  # Fallback to UTF-8 if detection fails
+
+            if not encoding:
+                encoding = 'utf-8'  # Ensure a valid encoding is used
+
+            try:
+                file_content = content.decode(encoding).encode('utf-8')
+            except UnicodeDecodeError as e:
+                return HttpResponseBadRequest(f"Failed to decode file: {e}")
+
+            return HttpResponse(file_content, content_type=mime)
+
+        return FileResponse(open(file_path, 'rb'), content_type=mime)
     except OSError as e:
         return HttpResponseServerError(f"An error occurred: {e}")
 

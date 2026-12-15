@@ -1,14 +1,14 @@
 #!/usr/bin/env python
 # coding=UTF-8
 """OAI-PMH module"""
-from venv import logger
 from django.http import HttpResponse, HttpResponseNotFound, JsonResponse
 from earkweb.models import InformationPackage
 from config.configuration import django_service_url
 from config.configuration import solr_core_url
 from eatb.utils.datetime import date_format, current_timestamp
-from config.configuration import django_backend_service_api_url, django_backend_service_url, verify_certificate, representations_directory
+from config.configuration import representations_directory
 from util.djangoutils import get_user_api_token
+from util.storage_access import read_package_metadata
 import xml.etree.ElementTree as ET
 
 from eatb.utils.datetime import DT_ISO_FORMAT, current_timestamp
@@ -18,8 +18,6 @@ from django.utils.safestring import mark_safe
 import xml.etree.ElementTree as ET
 import logging
 import base64
-
-import requests
 
 # Initialisiere das pysolr-Objekt (passe die Solr-URL an)
 solr = pysolr.Solr(solr_core_url, always_commit=True)
@@ -33,6 +31,17 @@ lido_ns = 'http://www.lido-schema.org'
 
 
 eark_ns = 'http://www.e-ark-foundation.eu'
+
+
+def harvestable_packages():
+    """
+    Get the queryset of information packages exposed through OAI-PMH.
+
+    Returns:
+    QuerySet: Ordered information packages that have an identifier and are stored.
+    """
+    # pylint: disable-next=no-member
+    return InformationPackage.objects.exclude(identifier='').exclude(storage_dir='').order_by('id')
 
 
 def oai_pmh(request):
@@ -100,7 +109,7 @@ def list_metadata_formats(request):
     HttpResponse: The ListMetadataFormats response containing supported metadata formats.
     """
     identifier = request.GET.get('identifier')
-    if identifier and identifier not in RECORDS:
+    if identifier and read_package_metadata(identifier) is None:
         return error_response('idDoesNotExist', 'The value of the identifier argument is unknown or illegal in this repository.')
 
     root = ET.Element('OAI-PMH', xmlns='http://www.openarchives.org/OAI/2.0/')
@@ -152,8 +161,7 @@ def list_identifiers(request):
     start_index = int(resumption_token) if resumption_token else 0
 
     # Query InformationPackage objects for identifiers
-    # pylint: disable-next=no-member
-    packages = InformationPackage.objects.exclude(identifier='').exclude(storage_dir='')[start_index:start_index + page_size]
+    packages = harvestable_packages()[start_index:start_index + page_size]
 
     for ip in packages:
         header = ET.SubElement(list_identifiers, 'header')
@@ -164,7 +172,7 @@ def list_identifiers(request):
 
     # If there are more records to fetch, create a resumption token
     next_index = start_index + page_size
-    total_records = InformationPackage.objects.exclude(identifier='').exclude(storage_dir='').count()
+    total_records = harvestable_packages().count()
     if next_index < total_records:
         resumption_token_elem = ET.SubElement(list_identifiers, 'resumptionToken')
         resumption_token_elem.text = str(next_index)
@@ -348,8 +356,9 @@ where:
                     if mime_type.startswith(('video/', 'audio/')):
                         ET.SubElement(resource, ET.QName(eark_ns, 'durationSeconds')).text = str(file_data.get('durationSeconds', 'Unknown'))
 
-                    # Construct the full file URL
-                    file_url = f"{django_service_url}/access/{identifier}/{representations_directory}/{rep_id}/data/{file_path}"
+                    # Construct the full file URL.
+                    file_url = (f"{django_service_url}/api/ips/{identifier}/file-resource/"
+                                f"{representations_directory}/{rep_id}/data/{file_path}/")
                     ET.SubElement(resource, ET.QName(lido_ns, 'resourceRepresentation')).text = file_url
 
     else:  # Default to OAI-DC
@@ -398,9 +407,19 @@ def list_records(request):
 
     # Query InformationPackage objects
     page_size = 10
-    packages = InformationPackage.objects.exclude(identifier='').exclude(storage_dir='')[start_index:start_index + page_size]
+    packages = harvestable_packages()[start_index:start_index + page_size]
 
     for ip in packages:
+        # Read metadata directly from the storage area. Requesting it over HTTP from
+        # this same instance would occupy a second worker per record while this one
+        # waits, which exhausts the worker pool as soon as harvesting is concurrent.
+        metadata_json = read_package_metadata(ip.identifier)
+        if metadata_json is None:
+            # A single unreadable package must not abort the whole page, otherwise
+            # the harvest stalls on this resumption token indefinitely.
+            logger.warning("Skipping record without readable metadata: %s", ip.identifier)
+            continue
+
         record_elem = ET.SubElement(list_records_elem, 'record')
         header = ET.SubElement(record_elem, 'header')
         identifier = ET.SubElement(header, 'identifier')
@@ -408,18 +427,11 @@ def list_records(request):
         datestamp = ET.SubElement(header, 'datestamp')
         datestamp.text = date_format(ip.last_change)
 
-        # Fetch metadata
-        metadata_url = f"{django_backend_service_api_url}/ips/{identifier.text}/file-resource/metadata/metadata.json/"
-        response = requests.get(metadata_url)
-        if response.status_code != 200:
-            return error_response('idDoesNotExist', 'The value of the identifier argument is unknown or illegal in this repository.')
-        metadata_json = response.json()
-
         metadata_elem = generate_metadata_element(metadata_prefix, identifier.text, metadata_json, record_elem)
         record_elem.append(metadata_elem)
 
     # Handle pagination
-    total_records = InformationPackage.objects.exclude(identifier='').exclude(storage_dir='').count()
+    total_records = harvestable_packages().count()
     next_index = start_index + page_size
     resumption_token_elem = ET.SubElement(list_records_elem, 'resumptionToken')
     if next_index < total_records:
@@ -446,14 +458,11 @@ def get_record(request):
     if metadata_prefix not in ['oai_dc', 'lido']:
         return error_response('cannotDisseminateFormat', 'The metadata format identified by the value given for the metadataPrefix argument is not supported by the item or by the repository.')
 
-    # API call to fetch metadata
-    metadata_url = f"{django_backend_service_api_url}/ips/{identifier}/file-resource/metadata/metadata.json/"
-    response = requests.get(metadata_url)
-    
-    if response.status_code != 200:
+    # Read metadata directly from the storage area rather than over HTTP, see list_records().
+    metadata_json = read_package_metadata(identifier)
+
+    if metadata_json is None:
         return error_response('idDoesNotExist', 'The value of the identifier argument is unknown or illegal in this repository.')
-    
-    metadata_json = response.json()
 
     root = ET.Element('OAI-PMH', xmlns='http://www.openarchives.org/OAI/2.0/')
     response_date = ET.SubElement(root, 'responseDate')

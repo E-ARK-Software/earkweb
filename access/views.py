@@ -32,7 +32,7 @@ from config.configuration import config_path_storage
 from config.configuration import flower_service_url
 from config.configuration import flower_user
 from config.configuration import flower_password
-from config.configuration import django_backend_service_api_url, verify_certificate
+from config.configuration import file_size_limit
 
 from earkweb.models import InformationPackage, Representation
 
@@ -41,6 +41,7 @@ from django.utils.translation import gettext_lazy as _
 
 
 from util.djangoutils import error_resp, get_user_api_token
+from util.storage_access import read_package_metadata
 from util import service_available
 
 from celery.result import AsyncResult
@@ -287,14 +288,11 @@ def landing_page(request, identifier):
     """
     Fetch metadata using the API and display public file resources grouped by MIME type.
     """
-    # Fetch metadata from API
-    metadata_url = f"{django_backend_service_api_url}/ips/{identifier}/file-resource/metadata/metadata.json/"
-    response = requests.get(metadata_url)
+    # Read metadata directly from the storage area. 
+    metadata = read_package_metadata(identifier)
 
-    if response.status_code != 200:
+    if metadata is None:
         return HttpResponse("Metadata not found", status=404)
-
-    metadata = response.json()
 
     title = metadata.get("title", "Untitled Package")
     description = metadata.get("description", "No description available.")
@@ -348,12 +346,6 @@ def mime_type_group(mime_type):
         return "Others"
 
 
-def stream_it(url):
-    response = requests.get(url, stream=True)
-    for chunk in response.iter_content(chunk_size=8192):
-        if chunk:
-            yield chunk
-
 def disseminate(request, identifier, entry):
     """
     Disseminate function for handling PDF, text, and large video files.
@@ -364,17 +356,28 @@ def disseminate(request, identifier, entry):
 
     url = f"{django_service_url}/api/ips/{identifier}/file-resource/{entry}/"
     from api.views import do_storage_file_resource
-    
+
     # Bypass network and call the backend view directly for all methods
     backend_response = do_storage_file_resource(request, identifier, entry)
-    
+
+    # A HEAD response has no body, so it must be passed through unchanged.
+    if request.method == 'HEAD':
+        return backend_response
+
     if backend_response.status_code == 404:
         return render(request, 'earkweb/error.html',
                       {'header': 'Not available',
                        'message': "Resource not found!"})
     elif backend_response.status_code == 200:
         content_type = backend_response.get('Content-Type', '')
-        
+
+        # Rendering a file in the viewer buffers it in memory
+        content_length = int(backend_response.get('Content-Length') or 0)
+        if content_length > file_size_limit:
+            logger.info("Entry %s exceeds the viewer limit (%d > %d), returning it as a download",
+                        entry, content_length, file_size_limit)
+            return backend_response
+
         if content_type == "application/pdf":
             search_term = request.GET.get("search", None)
             import base64
