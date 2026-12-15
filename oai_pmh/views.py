@@ -11,6 +11,7 @@ from config.configuration import oai_repository_name, oai_admin_email, oai_earli
 from util.djangoutils import get_user_api_token
 from util.storage_access import read_package_metadata
 import xml.etree.ElementTree as ET
+from urllib.parse import quote
 
 from eatb.utils.datetime import DT_ISO_FORMAT, current_timestamp
 
@@ -389,9 +390,9 @@ where:
                     if mime_type.startswith(('video/', 'audio/')):
                         ET.SubElement(resource, ET.QName(eark_ns, 'durationSeconds')).text = str(file_data.get('durationSeconds', 'Unknown'))
 
-                    # Construct the full file URL.
+                    # Construct the full file URL. 
                     file_url = (f"{public_base_url}/api/ips/{identifier}/file-resource/"
-                                f"{representations_directory}/{rep_id}/data/{file_path}/")
+                                f"{representations_directory}/{rep_id}/data/{quote(file_path)}/")
                     ET.SubElement(resource, ET.QName(lido_ns, 'resourceRepresentation')).text = file_url
 
     else:  # Default to OAI-DC
