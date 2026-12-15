@@ -1,0 +1,271 @@
+/*
+ * earkweb visual refresh
+ *
+ * Loaded after the theme stylesheets and only ever adds to them, so removing the
+ * single <link> in base.html restores the previous appearance exactly. It keeps
+ * the established brand colours and changes how the interface reads: spacing,
+ * type scale, surfaces, states and keyboard focus.
+ */
+
+:root {
+    /* Brand colours, taken from the existing theme rather than replaced. */
+    --eark-red: #ad2426;
+    --eark-red-dark: #8d1d1f;
+    --eark-dark: #263238;
+    --eark-accent: #1d84b5;
+    --eark-accent-dark: #166a92;
+
+    /* Neutral surfaces: a faint page tint so white cards read as raised. */
+    --eark-page-bg: #f4f6f8;
+    --eark-surface: #ffffff;
+    --eark-border: #e4e7eb;
+    --eark-border-strong: #d2d7dd;
+
+    --eark-text: #23282d;
+    --eark-text-muted: #6b7280;
+
+    --eark-radius: 6px;
+    --eark-radius-sm: 4px;
+    --eark-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.06);
+    --eark-shadow-raised: 0 2px 4px rgba(16, 24, 40, 0.06), 0 4px 12px rgba(16, 24, 40, 0.08);
+}
+
+/* ---------------------------------------------------------------- typography */
+
+body {
+    background-color: var(--eark-page-bg);
+    color: var(--eark-text);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4, h5, h6,
+.h1, .h2, .h3, .h4, .h5, .h6 {
+    font-weight: 600;
+    color: var(--eark-text);
+    letter-spacing: -0.01em;
+}
+
+/* The theme's headings are large enough to dominate a page of data. */
+.content h1, .content .h1 { font-size: 1.6rem; }
+.content h2, .content .h2 { font-size: 1.25rem; margin-bottom: 0.6rem; }
+.content h3, .content .h3 { font-size: 1.1rem; }
+
+a {
+    color: var(--eark-accent);
+    transition: color 0.15s ease;
+}
+
+a:hover, a:focus {
+    color: var(--eark-accent-dark);
+}
+
+code, kbd, pre, samp {
+    font-family: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 0.875em;
+}
+
+/* -------------------------------------------------------------- content card */
+
+.content > .card,
+.content > .card.card-body {
+    background-color: var(--eark-surface);
+    border: 1px solid var(--eark-border);
+    border-radius: var(--eark-radius);
+    box-shadow: var(--eark-shadow);
+}
+
+.card {
+    border-radius: var(--eark-radius);
+}
+
+/* ------------------------------------------------------------------ controls */
+
+.btn {
+    border-radius: var(--eark-radius-sm);
+    font-weight: 500;
+    transition: background-color 0.15s ease, border-color 0.15s ease,
+                box-shadow 0.15s ease, transform 0.05s ease;
+}
+
+.btn:active {
+    transform: translateY(1px);
+}
+
+.btn-eark:hover {
+    background-color: var(--eark-accent-dark) !important;
+    border-color: var(--eark-accent-dark) !important;
+}
+
+/* Keyboard users need to see where they are; older themes often suppress this.
+   :focus-visible keeps the ring off mouse clicks. */
+a:focus-visible,
+.btn:focus-visible,
+.nav-link:focus-visible,
+button:focus-visible,
+[tabindex]:focus-visible {
+    outline: 2px solid var(--eark-accent);
+    outline-offset: 2px;
+    border-radius: var(--eark-radius-sm);
+}
+
+.form-control,
+.custom-select {
+    border-radius: var(--eark-radius-sm);
+    border-color: var(--eark-border-strong);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.form-control:focus,
+.custom-select:focus {
+    border-color: var(--eark-accent);
+    box-shadow: 0 0 0 3px rgba(29, 132, 181, 0.15);
+}
+
+/* -------------------------------------------------------------------- tables */
+
+/* django-tables2 ships the dated "paleblue" look; these soften it without
+   changing any markup. */
+.table {
+    background-color: var(--eark-surface);
+}
+
+.table.paleblue,
+.table-bordered {
+    border-color: var(--eark-border);
+}
+
+/* Deliberately not uppercased and not nowrap: both widen the header cells,
+   which squeezes the data columns and wraps identifiers onto two lines. */
+.table.paleblue th,
+.table thead th {
+    background-color: #f7f8fa;
+    border-bottom: 1px solid var(--eark-border-strong) !important;
+    color: #4b5563;
+    font-weight: 600;
+}
+
+.table td,
+.table th {
+    border-color: var(--eark-border) !important;
+    vertical-align: middle;
+}
+
+.table tbody tr {
+    transition: background-color 0.12s ease;
+}
+
+.table tbody tr:hover {
+    background-color: #f2f7fb;
+}
+
+.table-striped tbody tr:nth-of-type(odd) {
+    background-color: #fbfcfd;
+}
+
+.table-striped tbody tr:nth-of-type(odd):hover {
+    background-color: #f2f7fb;
+}
+
+/* --------------------------------------------------------- navbar and sidebar */
+
+.navbar-eark {
+    box-shadow: 0 1px 3px rgba(16, 24, 40, 0.12);
+}
+
+.navbar-eark .navbar-nav-link {
+    transition: background-color 0.15s ease;
+}
+
+.navbar-eark .navbar-nav-link:hover,
+.navbar-eark .navbar-nav-link:focus {
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+.eark-sidebar .nav-sidebar > .nav-item > .nav-link {
+    transition: background-color 0.15s ease, padding-left 0.15s ease;
+    border-left: 3px solid transparent;
+}
+
+.eark-sidebar .nav-sidebar > .nav-item > .nav-link:hover {
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+/* A left marker makes the current section readable at a glance, which a colour
+   fill alone does not manage on a dark sidebar. */
+.eark-sidebar .nav-sidebar > .nav-item > .nav-link.active {
+    border-left-color: #ffffff;
+    font-weight: 500;
+}
+
+/* ---------------------------------------------------------------- breadcrumb */
+
+.breadcrumb {
+    background-color: transparent;
+    padding-left: 0;
+    font-size: 0.875rem;
+}
+
+.breadcrumb a {
+    color: var(--eark-text-muted);
+}
+
+.breadcrumb a:hover {
+    color: var(--eark-accent);
+}
+
+/* -------------------------------------------------------------------- badges */
+
+.badge {
+    border-radius: 999px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    padding: 0.3em 0.7em;
+}
+
+/* --------------------------------------------------------------- scroll bars */
+
+* {
+    scrollbar-width: thin;
+    scrollbar-color: #c3c8cf transparent;
+}
+
+*::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+*::-webkit-scrollbar-thumb {
+    background-color: #c3c8cf;
+    border: 2px solid transparent;
+    background-clip: content-box;
+    border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+    background-color: #a8aeb6;
+}
+
+/* ------------------------------------------------------------------- footer */
+
+.navbar-text {
+    color: var(--eark-text-muted);
+    font-size: 0.82rem;
+}
+
+/* --------------------------------------------------------------- small print */
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+@media print {
+    .sidebar, .navbar, .breadcrumb { display: none !important; }
+    .content > .card { border: 0; box-shadow: none; }
+}

@@ -122,6 +122,7 @@ class InformationPackageTable(tables.Table):
         model = InformationPackage
         fields = ('package_name', 'packagecol', 'identifier', 'version', 'created', 'edit')
         attrs = {'class': 'table table-striped table-bordered table-condensed'}
+        empty_text = _('No archived information packages found.')
         row_attrs = {'data-id': lambda record: record.pk}
 
     @staticmethod

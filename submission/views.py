@@ -1093,6 +1093,7 @@ class InformationPackageTable(tables.Table):
         model = InformationPackage
         fields = ('package_name', 'uid', 'last_change', 'edit', 'ingest', 'delcol')
         attrs = {'class': 'table table-striped table-bordered table-condensed'}
+        empty_text = _('No data sets yet. Use "Information package creation" to add one.')
         row_attrs = {'data-id': lambda record: record.pk}
 
     @staticmethod

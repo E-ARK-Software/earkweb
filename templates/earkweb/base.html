@@ -3,7 +3,7 @@
 {% get_current_language as LANGUAGE_CODE %}
 <!DOCTYPE html>
 
-<html lang="de">
+<html lang="{{ LANGUAGE_CODE }}">
   <head>
     <meta charset="utf-8">
 	<meta http-equiv="X-UA-Compatible" content="IE=edge">
@@ -21,6 +21,7 @@
     <link href="{% static 'public/styles/layout.css' %}" rel="stylesheet" type="text/css">
     <link href="{% static 'public/styles/components.css' %}" rel="stylesheet" type="text/css">
     <link href="{% static 'public/styles/colors.css' %}" rel="stylesheet" type="text/css">
+    <link href="{% static 'public/styles/earkweb-modern.css' %}" rel="stylesheet" type="text/css">
 	<!-- /global stylesheets --new -- -->
     {% endblock %}
 
@@ -39,7 +40,7 @@
 	<script src="{% static 'public/js/startseite/bootbox.js' %}"></script>
 	<!-- /page specific JS files --new -- -->
 
-    <link rel="shortcut icon" href="data:image/x-icon;," type="image/x-icon">
+    <link rel="icon" href="data:image/png;base64,{{ logo }}" type="image/png">
 
     <!--script type="text/javascript" src="{% static 'earkweb/jquery-1.11.2/jquery-1.11.2.js' %}"></script-->
     <script type="text/javascript" src="{% static 'earkweb/jquery-ui-1.13.0/jquery-ui.js' %}"></script>
@@ -347,7 +348,7 @@
 
                     <div class="navbar-collapse collapse" id="navbar-footer">
 					<span class="navbar-text">
-						&copy; 2017-2024. <a href="https://www.e-ark-foundation.eu">E-ARK</a> Version {{ sw_version }} ({{ sw_version_date }})
+						&copy; 2017-{% now 'Y' %}. <a href="https://www.e-ark-foundation.eu">E-ARK</a> Version {{ sw_version }} ({{ sw_version_date }})
 					</span>
                     </div>
                 </div>

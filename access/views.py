@@ -78,7 +78,6 @@ def indexingstatus(request):
 @login_required
 @csrf_exempt
 def informationpackages_overview(request):
-    area = "access"
     areacode = "1"
     filterword = request.POST['filterword'] if 'filterword' in request.POST.keys() else ""
     sql_query = """
@@ -104,10 +103,7 @@ def informationpackages_overview(request):
     context = {
         'informationpackage': table,
     }
-    if request.method == "POST":
-        return render(request, 'earkweb/ipstable.html', context=context)
-    else:
-        return render(request, '%s/overview.html' % area, {'informationpackage': table})
+    return render(request, 'earkweb/ipstable.html', context=context)
 
 
 class IndexingStatusTable(tables.Table):
@@ -125,6 +121,7 @@ class IndexingStatusTable(tables.Table):
         model = InformationPackage
         fields = ('identifier', 'last_change', 'num_indexed_docs_storage', 'indexing_action')
         attrs = {'class': 'paleblue table table-striped table-bordered table-condensed'}
+        empty_text = _('No archived information packages found.')
         row_attrs = {'data-id': lambda record: record.pk}
 
     def render_num_indexed_docs_storage(self, value, record):
