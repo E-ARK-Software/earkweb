@@ -1225,12 +1225,15 @@ def generate_wordcloud_task():
     os.makedirs(os.path.dirname(image_path), exist_ok=True)
     
     buffer = io.BytesIO()
-    plt.figure(figsize=(10, 5))
-    plt.imshow(wordcloud, interpolation='bilinear')
-    plt.axis('off')
-    plt.savefig(buffer, format='png')
+    figure = plt.figure(figsize=(10, 5))
+    try:
+        plt.imshow(wordcloud, interpolation='bilinear')
+        plt.axis('off')
+        plt.savefig(buffer, format='png')
+    finally:
+        plt.close(figure)
     buffer.seek(0)
-    
+
     with open(image_path, 'wb') as f:
         f.write(buffer.getvalue())
     

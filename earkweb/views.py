@@ -1,32 +1,29 @@
 import json
 import re
 import os
-import io
-from collections import defaultdict
 import traceback
 import logging
-from datetime import datetime, timedelta
-from urllib.parse import unquote, urlencode, urlparse
+from urllib.parse import urlencode, urlparse
 import pysolr
 import requests
-from wordcloud import WordCloud
-import matplotlib.pyplot as plt
 from django.shortcuts import redirect, render
 from django.utils import translation
 from django.views.generic.base import View
+from django.utils.decorators import method_decorator
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.csrf import csrf_exempt
-from django.http import HttpResponse
+from django.http import HttpResponse, FileResponse
 from django.template import loader
 from django.http import JsonResponse
 from django.utils.translation import gettext as trans
 from celery.result import AsyncResult
 from chartjs.views.lines import BaseLineChartView
-from util import service_available
 from util.djangoutils import get_user_api_token
 from earkweb.models import InformationPackage
+from earkweb.dashboard import monthly_package_counts, package_stats, content_stats, \
+    human_bytes, wordcloud_info
 from eatb.pairtree_storage import make_storage_data_directory_path
 from eatb.utils.datetime import get_date_from_iso_str, DT_ISO_FORMAT
 from eatb.utils.fileutils import path_to_dict, from_safe_filename
@@ -36,7 +33,6 @@ from config.configuration import sw_version_date
 from config.configuration import solr_host
 from config.configuration import solr_port
 from config.configuration import solr_core
-from config.configuration import solr_core_ping_url
 from config.configuration import solr_core_url
 
 
@@ -103,154 +99,41 @@ class ActivateLanguageView(View):
 from django.views.generic import TemplateView
 from chartjs.views.lines import BaseLineChartView
 
-def get_last_7_months_labels():
-    months = ["January", "February", "March", "April", "May", "June", "July", 
-              "August", "September", "October", "November", "December"]
-    current_date = datetime.now()
-    result = []
-    
-    for i in range(6, -1, -1):
-        past_date = current_date - timedelta(days=i*30)
-        month_year = months[past_date.month - 1] + " " + str(past_date.year % 100).zfill(2)
-        result.append(month_year)
-    
-    return result
-
-def get_last_7_months():
-    months = ["January", "February", "March", "April", "May", "June", "July", 
-              "August", "September", "October", "November", "December"]
-    current_date = datetime.now()
-    result = []
-    date_ranges = []
-
-    for i in range(6, -1, -1):
-        past_date = current_date - timedelta(days=i*30)
-        month_year = months[past_date.month - 1] + " " + str(past_date.year % 100).zfill(2)
-        start_date = past_date.replace(day=1)
-        end_date = (start_date + timedelta(days=31)).replace(day=1) - timedelta(seconds=1)
-        result.append(month_year)
-        date_ranges.append((start_date, end_date))
-    
-    return result, date_ranges
-
-def get_entries_count_for_last_7_months(only_ingested=False):
-    month_labels, date_ranges = get_last_7_months()
-    counts = []
-    for start_date, end_date in date_ranges:
-        if only_ingested:
-            # pylint: disable-next=no-member
-            count = InformationPackage.objects.filter(
-                created__range=(start_date, end_date)
-            ).exclude(
-                storage_dir__exact=''
-            ).count()
-        else:
-            # pylint: disable-next=no-member
-            count = InformationPackage.objects.filter(
-                created__range=(start_date, end_date),
-                storage_dir=''
-            ).count()
-        counts.append(count)
-    
-    return counts
-
 
 class LineChartJSONView(BaseLineChartView):
+    """Submissions received per month, and how many of them reached storage."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._counts = None
+
+    @property
+    def counts(self):
+        """Get the monthly counts, computed once per request."""
+        if self._counts is None:
+            self._counts = monthly_package_counts()
+        return self._counts
+
     def get_labels(self):
-        """Return 7 labels for the x-axis."""
-        return get_last_7_months_labels()
+        """Return one label per calendar month on the x-axis."""
+        return self.counts['labels']
 
     def get_providers(self):
         """Return names of datasets."""
-        return ["Submitted", "Ingested"]
+        return ["Submitted", "Of those, ingested"]
 
     def get_data(self):
-        """Return 3 datasets to plot."""
-
-        return [get_entries_count_for_last_7_months(only_ingested=False), get_entries_count_for_last_7_months(only_ingested=True)]
+        """Return the two datasets to plot."""
+        return [self.counts['submitted'], self.counts['ingested']]
 
 
 # Connect to your Solr server
 solr = pysolr.Solr(solr_core_url, always_commit=True)
 
 
-def get_mime_type_counts():
-    # Query Solr to retrieve documents with content_type and path fields
-    results = solr.search('content_type:* AND path:*', rows=1000)
-
-    # Dictionary to count MIME types
-    mime_type_counts = defaultdict(int)
-
-    # Regular expression to extract the MIME type
-    mime_type_regex = re.compile(r'^([^;]+)')
-    
-    # Regular expression to match the required path pattern
-    path_regex = re.compile(r'representations/[^/]+/data/')
-
-    # Process the results
-    for result in results:
-        # Get the 'path' field
-        path = result.get('path')
-        if path:
-            # Check if the path matches the required structure
-            if path_regex.search(path):
-                # Get the first MIME type (if available) from 'content_type'
-                content_type = result.get('content_type', [None])[0]
-                if content_type:
-                    # Extract the main MIME type
-                    match = mime_type_regex.match(content_type)
-                    if match:
-                        mime_type = match.group(1)
-                        mime_type_counts[mime_type] += 1
-
-    # Prepare the labels and data lists for charting
-    labels = list(mime_type_counts.keys())
-    data = list(mime_type_counts.values())
-
-    return {'labels': labels, 'data': data}
-
-
-
-
-
-
 line_chart = TemplateView.as_view(template_name='earkweb/line_chart.html')
 line_chart_json = LineChartJSONView.as_view()
 
-
-def get_file_size_per_mime_type():
-    # Query Solr to retrieve documents with content_type, path, and size fields
-    results = solr.search('content_type:* AND path:*', rows=1000)
-
-    # Initialize a dictionary to aggregate file sizes per MIME type
-    mime_type_sizes = defaultdict(int)
-
-    # Regular expression to extract the MIME type
-    mime_type_regex = re.compile(r'^([^;]+)')
-    
-    # Regular expression to match the required path pattern
-    path_regex = re.compile(r'representations/[^/]+/data/')
-
-    # Process the results
-    for result in results:
-        path = result.get('path', None)
-        if path:
-            # Decode the path
-            decoded_path = unquote(path.replace('=', '/'))
-            if path_regex.search(decoded_path):
-                content_type = result.get('content_type', [None])[0]
-                size = result.get('size', 0)
-                if content_type and size:
-                    match = mime_type_regex.match(content_type)
-                    if match:
-                        mime_type = match.group(1)
-                        mime_type_sizes[mime_type] += int(size)
-
-    # Prepare the labels and data lists
-    labels = list(mime_type_sizes.keys())
-    data = list(mime_type_sizes.values())
-
-    return {'labels': labels, 'data': data}
 
 
 def clean_metadata(text):
@@ -302,64 +185,31 @@ def clean_metadata(text):
 
 
 class WordCloudView(View):
+    """
+    Serve the pre-rendered word cloud image.
+
+    The image itself is produced by the 'generate_wordcloud_task' Celery task.
+    Rendering it per request would repeat that work, and it reads indexed document
+    content, so the view requires a login just as the dashboard does.
+    """
+
+    @method_decorator(login_required)
+    def dispatch(self, *args, **kwargs):
+        return super().dispatch(*args, **kwargs)
+
     def get(self, request, *args, **kwargs):
-        # Initialize Solr client
-        solr = pysolr.Solr(solr_core_url, timeout=10)
-
-        
-        # Define the filter query to match paths containing "representations", a UUID, and "data"
-        filter_query = 'path:*/representations/*/data/*'
-        
-        # Fetch all documents with the "content" field
-        results = solr.search('*:*', **{
-            'fq': filter_query,     # Filter query to match the desired paths
-             'fl': 'content,path',   # Retrieve both "content" and "path" fields
-            'rows': 1000      # Fetch as many documents as you expect; modify as needed
-        })
-
-        # Aggregate all content fields into a single string
-        logger.info(len(results))
-        try:
-            # Try to aggregate the content from all Solr documents
-            all_content = ' '.join(
-                [clean_metadata(' '.join(doc['content'])) if isinstance(doc.get('content', ''), list) else clean_metadata(doc.get('content', '')) 
-                for doc in results]
-            )
-            
-        except KeyError as e:
-            # Handle the case where 'content' is missing in a document
-            logger.error(f"KeyError: The 'content' field is missing in some documents: {e}")
-            all_content = ''
-        except TypeError as e:
-            # Handle cases where 'results' is not iterable or contains invalid types
-            logger.error(f"TypeError: Invalid type encountered in Solr results: {e}")
-            all_content = ''
-        except Exception as e:
-            # Generic exception handler for any other unforeseen issues
-            logger.error(f"An unexpected error occurred: {e}")
-            all_content = ''
-        
-        if not all_content.strip():
-            return HttpResponse("No content found", status=404)
-
-        # Generate word cloud
-        wordcloud = WordCloud(width=800, height=400, background_color='white').generate(all_content)
-
-        # Save to a bytes buffer
-        buffer = io.BytesIO()
-        plt.figure(figsize=(10, 5))
-        plt.imshow(wordcloud, interpolation='bilinear')
-        plt.axis('off')
-        plt.savefig(buffer, format='png')
-        buffer.seek(0)
-            # Return the image as an HTTP response
-        return HttpResponse(buffer, content_type='image/png')
+        image_path = os.path.join(settings.MEDIA_ROOT, 'wordcloud', 'wordcloud.png')
+        if not os.path.exists(image_path):
+            return HttpResponse("Word cloud has not been generated yet", status=404)
+        return FileResponse(open(image_path, 'rb'), content_type='image/png')
 
 
 @login_required
 def home(request):
     """
-    Home view
+    Dashboard view.
+
+    Solr is queried for the content figures but is not required.
 
     Parameters:
     - request: The HTTP request object.
@@ -367,21 +217,22 @@ def home(request):
     Returns:
     - HttpResponse: Home page.
     """
-    if not service_available(solr_core_ping_url):
-        return render(request, 'earkweb/error.html', {'header': 'SolR server unavailable', 'message': "Required service is not available at: %s" % solr_core_ping_url})
     template = loader.get_template('earkweb/home.html')
 
-    mime_type_stats = get_mime_type_counts()
-
-    file_size_data = get_file_size_per_mime_type()
-
+    packages = package_stats()
+    content = content_stats()
 
     context = {
         'sw_version': sw_version,
         'sw_version_date': sw_version_date,
-        'labels': mime_type_stats['labels'], # ["a", "b", "c"],
-        'data': mime_type_stats['data'], # [20, 60, 20],
-        'file_size_data': file_size_data  # Pass the entire dictionary
+        'packages': packages,
+        'content': content,
+        'total_bytes_display': human_bytes(content['total_bytes']),
+        'mime_labels': [entry['mime'] for entry in content['types']],
+        'mime_counts': [entry['count'] for entry in content['types']],
+        'size_labels': [entry['mime'] for entry in content['types'] if entry['bytes']],
+        'size_values': [entry['bytes'] for entry in content['types'] if entry['bytes']],
+        'wordcloud': wordcloud_info(settings.MEDIA_ROOT, settings.MEDIA_URL),
     }
     return HttpResponse(template.render(context=context, request=request))
 

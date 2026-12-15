@@ -7,163 +7,315 @@
 {% block extra_head %}
     <style type="text/css" media=screen>
         h1.title { font-size: 2em; }
-       h1.main { font-size: 1.3em; }
+        h1.main { font-size: 1.3em; }
     </style>
  <style>
     .container {
         display: flex;
-        flex-wrap: nowrap; 
-        width: 100%; 
-        min-width: 1400px;
+        flex-wrap: wrap;
+        width: 100%;
         margin: 0;
         padding: 0;
-    }
-
-    .column {
-        flex: 1; 
-        min-width: 700px;
-        padding: 10px;
-        box-sizing: border-box;
-    }
-
-    .container {
         overflow: hidden;
     }
 
     .column {
+        flex: 1 1 480px;
+        min-width: 480px;
+        padding: 10px;
+        box-sizing: border-box;
         border: 0px solid #ffffff;
         background-color: #ffffff;
     }
 
     .card-body {
-        padding: 0; 
+        padding: 0;
     }
-    .image-container {
-            position: relative;
-            width: 100%; 
-            padding-bottom: 50%; 
-            background-color: #ffffff; 
-        }
 
-        .image-container img {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            object-fit: contain; 
-        }
+    .image-container {
+        position: relative;
+        width: 100%;
+        padding-bottom: 50%;
+        background-color: #ffffff;
+    }
+
+    .image-container img {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+    }
+
+    /* Headline figures */
+    .figures {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        padding: 10px;
+    }
+
+    .figure-tile {
+        flex: 1 1 180px;
+        padding: 14px 16px;
+        border: 1px solid #e3e3e3;
+        border-left: 4px solid #8B0000;
+        border-radius: 3px;
+        background-color: #fcfcfc;
+    }
+
+    .figure-tile .figure-value {
+        font-size: 1.9em;
+        font-weight: 600;
+        line-height: 1.1;
+        color: #333333;
+    }
+
+    .figure-tile .figure-label {
+        font-size: 0.85em;
+        color: #666666;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+    }
+
+    .figure-tile .figure-note {
+        font-size: 0.8em;
+        color: #888888;
+        margin-top: 4px;
+    }
+
+    .figure-tile.attention { border-left-color: #C77700; }
+    .figure-tile.attention .figure-value { color: #C77700; }
+
+    .panel-note {
+        font-size: 0.82em;
+        color: #888888;
+        margin: 0 0 8px 0;
+    }
+
+    .panel-warning {
+        font-size: 0.82em;
+        color: #C77700;
+        margin: 0 0 8px 0;
+    }
+
+    .panel-empty {
+        padding: 40px 10px;
+        text-align: center;
+        color: #999999;
+        border: 1px dashed #dddddd;
+        border-radius: 3px;
+    }
 </style>
      <script src="{% static 'js/Chart.min.js' %}"></script>
 {% endblock %}
 
 {% block content %}
 
+<div class="figures">
+    <div class="figure-tile">
+        <div class="figure-value">{{ packages.total }}</div>
+        <div class="figure-label">{% trans "Information packages" %}</div>
+        <div class="figure-note">{{ packages.stored }} {% trans "in storage" %}</div>
+    </div>
+    <div class="figure-tile">
+        <div class="figure-value">{% if content.available %}{{ content.total_files }}{% else %}&ndash;{% endif %}</div>
+        <div class="figure-label">{% trans "Content files indexed" %}</div>
+        <div class="figure-note">
+            {% if content.available %}
+                {% if content.files_without_size %}{{ content.files_without_size }} {% trans "without size information" %}{% else %}{% trans "all with size information" %}{% endif %}
+            {% else %}{% trans "search index unavailable" %}{% endif %}
+        </div>
+    </div>
+    <div class="figure-tile">
+        <div class="figure-value">{% if content.available %}{{ total_bytes_display }}{% else %}&ndash;{% endif %}</div>
+        <div class="figure-label">{% trans "Content volume" %}</div>
+        <div class="figure-note">{% trans "sum of indexed file sizes" %}</div>
+    </div>
+    <div class="figure-tile {% if packages.stale %}attention{% endif %}">
+        <div class="figure-value">{{ packages.pending }}</div>
+        <div class="figure-label">{% trans "Awaiting ingest" %}</div>
+        <div class="figure-note">
+            {% if packages.stale %}
+                {{ packages.stale }} {% trans "pending for more than" %} {{ packages.stale_after_days }} {% trans "days" %}
+            {% else %}{% trans "none older than" %} {{ packages.stale_after_days }} {% trans "days" %}{% endif %}
+        </div>
+    </div>
+    <div class="figure-tile">
+        <div class="figure-value" style="font-size: 1.2em; padding-top: 0.35em;">
+            {% if packages.newest_stored %}{{ packages.newest_stored|date:"d.m.Y" }}{% else %}&ndash;{% endif %}
+        </div>
+        <div class="figure-label">{% trans "Newest package in storage" %}</div>
+        <div class="figure-note">{% trans "by submission date" %}</div>
+    </div>
+</div>
+
 <div class="container">
     <div class="column">
-        <h2>Number of submissions and ingests</h2>
-        <canvas id="myChart" style="height: 400px; width: 100%;"></canvas>        
+        <h2>{% trans "Submissions and ingests" %}</h2>
+        <p class="panel-note">
+            {% trans "Packages submitted per calendar month, and how many of those submissions have since reached storage." %}
+        </p>
+        <canvas id="myChart" style="height: 400px; width: 100%;"></canvas>
         <script type="text/javascript">
             $.get('{% url "line_chart_json" %}', function(data) {
                 var ctx = $("#myChart").get(0).getContext("2d");
                 new Chart(ctx, {
-                    type: 'line', data: data
+                    type: 'line',
+                    data: data,
+                    options: {
+                        responsive: true,
+                        scales: {yAxes: [{ticks: {beginAtZero: true, precision: 0}}]}
+                    }
                 });
             });
         </script>
     </div>
     <div class="column">
-        <h2>Number of files per mime-type</h2>
-        <canvas id="pie-chart"></canvas>
+        <h2>{% trans "Number of files per mime-type" %}</h2>
+        {% if content.available and content.total_files %}
+            <p class="panel-note">{% trans "All" %} {{ content.total_files }} {% trans "indexed content files." %}</p>
+            <canvas id="pie-chart"></canvas>
+        {% elif content.available %}
+            <div class="panel-empty">{% trans "No content files have been indexed yet." %}</div>
+        {% else %}
+            <div class="panel-empty">{% trans "The search index is currently unavailable." %}</div>
+        {% endif %}
     </div>
 </div>
 
 <div class="container">
     <div class="column">
-        <h2>Word Cloud</h2>
-        <div class="image-container">
-            <img src="{{ MEDIA_URL }}wordcloud/wordcloud.png" alt="Word Cloud" style="background-color: white;">
-        </div>
-        
+        <h2>{% trans "Word Cloud" %}</h2>
+        {% if wordcloud.url %}
+            <p class="panel-note">
+                {% trans "Most frequent terms in the indexed document content." %}
+                {% trans "Generated" %} {{ wordcloud.generated|date:"d.m.Y H:i" }}.
+            </p>
+            <div class="image-container">
+                <img src="{{ wordcloud.url }}?t={{ wordcloud.generated|date:'U' }}"
+                     alt="{% trans 'Word cloud of indexed document content' %}"
+                     style="background-color: white;">
+            </div>
+        {% else %}
+            <div class="panel-empty">
+                {% trans "The word cloud has not been generated yet. It is built from indexed document content by a background task." %}
+            </div>
+        {% endif %}
     </div>
     <div class="column">
-        <h2>Size distribution by mime-type</h2>
-        <canvas id="pie-chart2"></canvas>
+        <h2>{% trans "Stored volume by mime-type" %}</h2>
+        {% if content.available and size_values %}
+            {% if content.files_without_size %}
+                <p class="panel-warning">
+                    {{ content.files_without_size }} {% trans "indexed files carry no size and are not represented below." %}
+                </p>
+            {% else %}
+                <p class="panel-note">{% trans "Total" %} {{ total_bytes_display }}.</p>
+            {% endif %}
+            <canvas id="size-chart"></canvas>
+        {% elif content.available %}
+            <div class="panel-empty">{% trans "No size information is available in the search index." %}</div>
+        {% else %}
+            <div class="panel-empty">{% trans "The search index is currently unavailable." %}</div>
+        {% endif %}
     </div>
 </div>
 
 <script>
     function convertBytesToHumanReadable(bytes) {
-    if (bytes === 0) return '0 B';
-
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(1024));
-    const size = parseFloat((bytes / Math.pow(1024, i)).toFixed(2));
-    return size + ' ' + sizes[i];
-}
-    var config = {
-    type: 'pie',
-    data: {
-        datasets: [{
-        data: {{ data|safe }},
-        backgroundColor: [
-            '#8B4513', // Saddle Brown
-            '#CD5C5C', // Indian Red
-            '#A52A2A', // Brown
-            '#8B0000', // Dark Red
-            '#B22222'  // Fire Brick
-        ],
-        label: 'Mime-type distribution'
-        }],
-        labels: {{ labels|safe }}
-    },
-    options: {
-        responsive: true
+        if (!bytes) return '0 B';
+        var sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+        var i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), sizes.length - 1);
+        return parseFloat((bytes / Math.pow(1024, i)).toFixed(2)) + ' ' + sizes[i];
     }
-    };
 
-     // Configuration for the second pie chart
-     var config2 = {
-        type: 'pie',
-        data: {
-            datasets: [{
-                data: {{ file_size_data.data|safe }},
-                backgroundColor: [
-                    '#964B00', // Brown
-                    '#8B0000', // Dark Red
-                    '#8B4513', // Saddle Brown
-                    '#800000', // Maroon
-                    '#A52A2A'  // Brown
-                ],
-                label: 'File Size Distribution per mime-type'
-            }],
-            labels: {{ file_size_data.labels|safe }}
-        },
-        options: {
-            responsive: true,
-            tooltips: {
-                callbacks: {
-                    label: function(tooltipItem, data) {
-                        var dataset = data.datasets[tooltipItem.datasetIndex];
-                        var label = data.labels[tooltipItem.index];
-                        var value = dataset.data[tooltipItem.index];
-                        return label + ': ' + convertBytesToHumanReadable(value);
-                    }
-                }
-            }
-        }
-    };
+    // Enough distinct hues that slices stay readable once a collection holds more
+    // than a handful of mime types; the palette repeats only beyond this many.
+    var PALETTE = [
+        '#8B0000', '#1F77B4', '#2CA02C', '#FF7F0E', '#9467BD',
+        '#8C564B', '#17BECF', '#BCBD22', '#E377C2', '#7F7F7F',
+        '#CD5C5C', '#4C72B0'
+    ];
+
+    function paletteFor(n) {
+        var colors = [];
+        for (var i = 0; i < n; i++) { colors.push(PALETTE[i % PALETTE.length]); }
+        return colors;
+    }
+
+    var mimeLabels = {{ mime_labels|safe }};
+    var mimeCounts = {{ mime_counts|safe }};
+    var sizeLabels = {{ size_labels|safe }};
+    var sizeValues = {{ size_values|safe }};
 
     window.onload = function() {
-    var ctx = document.getElementById('pie-chart').getContext('2d');
-    window.myPie = new Chart(ctx, config);
+        var pieCanvas = document.getElementById('pie-chart');
+        if (pieCanvas) {
+            window.myPie = new Chart(pieCanvas.getContext('2d'), {
+                type: 'pie',
+                data: {
+                    datasets: [{
+                        data: mimeCounts,
+                        backgroundColor: paletteFor(mimeCounts.length),
+                        label: 'Files per mime-type'
+                    }],
+                    labels: mimeLabels
+                },
+                options: {
+                    responsive: true,
+                    tooltips: {
+                        callbacks: {
+                            label: function(item, data) {
+                                var value = data.datasets[item.datasetIndex].data[item.index];
+                                var total = data.datasets[item.datasetIndex].data.reduce(function(a, b) { return a + b; }, 0);
+                                var pct = total ? (value * 100 / total).toFixed(1) : 0;
+                                return data.labels[item.index] + ': ' + value + ' (' + pct + '%)';
+                            }
+                        }
+                    }
+                }
+            });
+        }
 
-    // Render the second pie chart
-    var ctx2 = document.getElementById('pie-chart2').getContext('2d');
-    window.myPie2 = new Chart(ctx2, config2);
-
+        // Stored volume spans orders of magnitude, which a pie chart renders as one
+        // slice and a few slivers. A bar chart stays readable at any spread.
+        var sizeCanvas = document.getElementById('size-chart');
+        if (sizeCanvas) {
+            window.mySizes = new Chart(sizeCanvas.getContext('2d'), {
+                type: 'horizontalBar',
+                data: {
+                    datasets: [{
+                        data: sizeValues,
+                        backgroundColor: paletteFor(sizeValues.length),
+                        label: 'Stored volume'
+                    }],
+                    labels: sizeLabels
+                },
+                options: {
+                    responsive: true,
+                    legend: {display: false},
+                    scales: {
+                        xAxes: [{
+                            ticks: {
+                                beginAtZero: true,
+                                callback: function(value) { return convertBytesToHumanReadable(value); }
+                            }
+                        }]
+                    },
+                    tooltips: {
+                        callbacks: {
+                            label: function(item, data) {
+                                return data.labels[item.index] + ': ' +
+                                    convertBytesToHumanReadable(data.datasets[item.datasetIndex].data[item.index]);
+                            }
+                        }
+                    }
+                }
+            });
+        }
     };
-
 </script>
 
 {% endblock %}

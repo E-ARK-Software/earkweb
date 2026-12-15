@@ -177,9 +177,11 @@ CELERYD_POOL_RESTARTS = True
 from celery.schedules import crontab
 
 CELERYBEAT_SCHEDULE = {
-    "generate_wordcloud_every_two_minutes": {
+    # Rebuilding the word cloud rescans the index and renders an image, so it runs
+    # hourly rather than on the minute.
+    "generate_wordcloud_hourly": {
         'task': 'generate_wordcloud_task',
-        'schedule': crontab(minute='*/1'),
+        'schedule': crontab(minute=0),
     },
 }
 
