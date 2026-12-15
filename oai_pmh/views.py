@@ -34,6 +34,20 @@ lido_ns = 'http://www.lido-schema.org'
 eark_ns = 'http://www.e-ark-foundation.eu'
 
 
+def oai_base_url():
+    """
+    Get the OAI-PMH base URL of this repository.
+
+    Derived from the configured public base URL rather than from the incoming
+    request, so it stays correct behind a reverse proxy that terminates TLS or
+    rewrites the host.
+
+    Returns:
+    str: The OAI-PMH endpoint URL.
+    """
+    return "%s/oai" % public_base_url
+
+
 def harvestable_packages():
     """
     Get the queryset of information packages exposed through OAI-PMH.
@@ -86,7 +100,7 @@ def oai_pmh(request):
     elif verb == 'GetRecord':
         return get_record(request)
     else:
-        return bad_verb()
+        return bad_verb(request)
 
 def identify():
     """
@@ -103,7 +117,7 @@ def identify():
     repository_name = ET.SubElement(identify, 'repositoryName')
     repository_name.text = oai_repository_name
     base_url = ET.SubElement(identify, 'baseURL')
-    base_url.text = "%s/oai" % public_base_url
+    base_url.text = oai_base_url()
     protocol_version = ET.SubElement(identify, 'protocolVersion')
     protocol_version.text = '2.0'
     admin_email = ET.SubElement(identify, 'adminEmail')
@@ -129,7 +143,7 @@ def list_metadata_formats(request):
     """
     identifier = request.GET.get('identifier')
     if identifier and read_package_metadata(identifier) is None:
-        return error_response('idDoesNotExist', 'The value of the identifier argument is unknown or illegal in this repository.')
+        return error_response(request, 'idDoesNotExist', 'The value of the identifier argument is unknown or illegal in this repository.')
 
     root = ET.Element('OAI-PMH', xmlns='http://www.openarchives.org/OAI/2.0/')
     response_date = ET.SubElement(root, 'responseDate')
@@ -411,11 +425,11 @@ def list_records(request):
     if resumption_token:
         start_index, metadata_prefix = decode_resumption_token(resumption_token)
         if metadata_prefix not in ['oai_dc', 'lido']:
-            return error_response('cannotDisseminateFormat', 'Unsupported metadataPrefix in resumptionToken.')
+            return error_response(request, 'cannotDisseminateFormat', 'Unsupported metadataPrefix in resumptionToken.')
     else:
         metadata_prefix = request.GET.get('metadataPrefix')
         if metadata_prefix not in ['oai_dc', 'lido']:
-            return error_response('cannotDisseminateFormat', 'The metadata format identified by the value given for the metadataPrefix argument is not supported.')
+            return error_response(request, 'cannotDisseminateFormat', 'The metadata format identified by the value given for the metadataPrefix argument is not supported.')
         start_index = 0
 
     root = ET.Element('OAI-PMH', xmlns='http://www.openarchives.org/OAI/2.0/')
@@ -472,23 +486,26 @@ def get_record(request):
     metadata_prefix = request.GET.get('metadataPrefix')
 
     if not identifier or not metadata_prefix:
-        return error_response('badArgument', 'The request is missing required arguments.')
+        return error_response(request, 'badArgument', 'The request is missing required arguments.')
 
     if metadata_prefix not in ['oai_dc', 'lido']:
-        return error_response('cannotDisseminateFormat', 'The metadata format identified by the value given for the metadataPrefix argument is not supported by the item or by the repository.')
+        return error_response(request, 'cannotDisseminateFormat', 'The metadata format identified by the value given for the metadataPrefix argument is not supported by the item or by the repository.')
 
     # Read metadata directly from the storage area rather than over HTTP, see list_records().
     metadata_json = read_package_metadata(identifier)
 
     if metadata_json is None:
-        return error_response('idDoesNotExist', 'The value of the identifier argument is unknown or illegal in this repository.')
+        return error_response(request, 'idDoesNotExist', 'The value of the identifier argument is unknown or illegal in this repository.')
 
     root = ET.Element('OAI-PMH', xmlns='http://www.openarchives.org/OAI/2.0/')
     response_date = ET.SubElement(root, 'responseDate')
     response_date.text = current_timestamp(fmt=DT_ISO_FORMAT)
 
     request_elem = ET.SubElement(root, 'request', verb='GetRecord', identifier=identifier, metadataPrefix=metadata_prefix)
-    request_elem.text = request.build_absolute_uri()
+    # The configured base URL rather than request.build_absolute_uri(): behind a
+    # reverse proxy that terminates TLS the request looks like plain http on the
+    # internal host, which would contradict the baseURL reported by Identify.
+    request_elem.text = oai_base_url()
 
     get_record = ET.SubElement(root, 'GetRecord')
     record_elem = ET.SubElement(get_record, 'record')
@@ -505,37 +522,53 @@ def get_record(request):
     try:
         xml_data = ET.tostring(root, encoding='utf-8', xml_declaration=True)
     except Exception as e:
-        return error_response('internalError', f'An error occurred while generating XML: {str(e)}')
+        return error_response(request, 'internalError', f'An error occurred while generating XML: {str(e)}')
 
     return HttpResponse(xml_data, content_type='text/xml')
 
 
-def error_response(code, message):
+def error_response(request, code, message):
     """
-    Erzeugt eine OAI-PMH Fehlerantwort.
+    Build an OAI-PMH error response.
+
+    Parameters:
+    request (HttpRequest): The request being answered, echoed back as the protocol
+                           requires. May be None when no request is available.
+    code (str): OAI-PMH error code, e.g. 'badVerb'.
+    message (str): Human readable explanation.
+
+    Returns:
+    HttpResponse: The error response.
     """
     root = ET.Element('OAI-PMH', xmlns='http://www.openarchives.org/OAI/2.0/')
     response_date = ET.SubElement(root, 'responseDate')
     response_date.text = current_timestamp(fmt=DT_ISO_FORMAT)
-    
-    request_elem = ET.SubElement(root, 'request', verb='GetRecord')
-    request_elem.text = 'http://example.com/oai'  # Ersetze dies durch die tatsächliche URL
-    
+
+    # OAI-PMH requires the request element to repeat the request that was made.
+    # For badVerb and badArgument the verb attribute has to be left out entirely,
+    # and it must never claim a verb the client did not send.
+    verb = request.GET.get('verb') if request is not None else None
+    attributes = {}
+    if verb and code not in ('badVerb', 'badArgument'):
+        attributes['verb'] = verb
+    request_elem = ET.SubElement(root, 'request', **attributes)
+    request_elem.text = oai_base_url()
+
     error = ET.SubElement(root, 'error', code=code)
     error.text = message
-    
+
     xml_data = ET.tostring(root, encoding='utf-8', xml_declaration=True)
     return HttpResponse(xml_data, content_type='text/xml')
 
 
-def bad_verb():
+def bad_verb(request=None):
     """
     Handle invalid or missing OAI-PMH verbs.
 
     Returns:
     HttpResponse: The error response for an invalid verb.
     """
-    return error_response('badVerb', 'The verb argument provided is illegal.')
+    return error_response(request, 'badVerb', 'The verb argument provided is illegal.')
 
 def xml_response(root):
     """
