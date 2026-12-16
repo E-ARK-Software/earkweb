@@ -671,9 +671,12 @@ def package_entry_from_backend(_, identifier, entry):
         mime_type, _ = mimetypes.guess_type(file_path)
         mime_type = mime_type or "application/octet-stream"
 
-        # Read and return the file content
-        with open(file_path, 'rb') as f:
-            return HttpResponse(f.read(), content_type=mime_type)
+        # Not loading the file into memory
+        if x_accel_redirect_location:
+            handed_over = x_accel_response(file_path, mime_type)
+            if handed_over is not None:
+                return handed_over
+        return FileResponse(open(file_path, 'rb'), content_type=mime_type)
 
     except FileNotFoundError:
         message = f"The archival package does not exist: {identifier}"

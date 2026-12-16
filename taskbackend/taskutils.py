@@ -631,18 +631,25 @@ def get_hash_values(file):
     :param file: Path to file
     :return: MD5/SHA256/SHA512 hash
     """
-    blocksize = 65536
+    with open(file, 'rb') as stream:
+        return get_hash_values_from_stream(stream)
+
+
+def get_hash_values_from_stream(stream, blocksize=1024 * 1024):
+    """
+    Get MD5/SHA256/SHA512 hash of a binary stream, read in blocks so that large
+    files are never held in memory as a whole.
+    """
     hashval_sha256 = hashlib.sha256()
     hashval_md5 = hashlib.md5()
     hashval_sha512 = hashlib.sha512()
-    with open(file, 'rb') as file:
-        while True:
-            buf = file.read(blocksize)
-            if not buf:
-                break
-            hashval_md5.update(buf)
-            hashval_sha256.update(buf)
-            hashval_sha512.update(buf)
+    while True:
+        buf = stream.read(blocksize)
+        if not buf:
+            break
+        hashval_md5.update(buf)
+        hashval_sha256.update(buf)
+        hashval_sha512.update(buf)
     return hashval_md5.hexdigest(), hashval_sha256.hexdigest(), hashval_sha512.hexdigest()
 
 
@@ -711,27 +718,12 @@ def write_inventory(identifier, version, aip_path, archive_file):
     }
 
     # Open the TAR file and read the entries
-    temp_dir_path = tempfile.mkdtemp()
     with tarfile.open(aip_path, 'r') as tar:
         for member in tar.getmembers():
             if member.isfile():  # Only process files, not directories
-                extracted_file = tar.extractfile(member)
-                file_contents = extracted_file.read()
-
-                # Create temporary file to compute hash
-                temp_file_path = os.path.join(temp_dir_path, member.name)
-                
-                directory = os.path.dirname(temp_file_path)
-                if directory:  # To ensure it's not an empty string in case of a file in the current directory
-                    os.makedirs(directory, exist_ok=True)
-                with open(temp_file_path, 'wb') as temp_file:
-                    temp_file.write(file_contents)
-
-                if not os.path.exists(temp_file_path):
-                    raise("Temporary file was not created successfully: %s" % temp_file_path)
-                
-                # Compute hashes for the file
-                file_md5, file_sha256, file_sha512 = get_hash_values(temp_file_path)
+                # Hash the entry directly from the archive, block by block
+                with tar.extractfile(member) as extracted_file:
+                    file_md5, file_sha256, file_sha512 = get_hash_values_from_stream(extracted_file)
 
                 # Relative path to be used in inventory_content.json
                 relative_file_path = os.path.join(version, member.name)
@@ -743,9 +735,6 @@ def write_inventory(identifier, version, aip_path, archive_file):
                 # Add hash to manifest and state sections
                 inventory_content["manifest"][file_sha512] = [relative_file_path]
                 inventory_content["versions"][version]["state"][file_sha512] = [relative_file_path]
-
-                # Remove the temporary file
-                os.remove(temp_file_path)
 
     # Write the inventory_content.json
     inventory_content_file_name = "inventory_content.json"
@@ -811,28 +800,12 @@ def update_inventory(identifier, version, aip_path, archive_file, action):
     if "state" not in inventory_content_json["versions"][version]:
         inventory_content_json["versions"][version]["state"] = {}
 
-    temp_dir_path = tempfile.mkdtemp()
     with tarfile.open(aip_path, 'r') as tar:
         for member in tar.getmembers():
             if member.isfile():  # Only process regular files
-                extracted_file = tar.extractfile(member)
-                file_contents = extracted_file.read()
-
-                # Create a temporary file to calculate hash values for the file contents
-                temp_file_path = os.path.join(temp_dir_path, member.name)
-
-                directory = os.path.dirname(temp_file_path)
-                if directory:  # To ensure it's not an empty string in case of a file in the current directory
-                    os.makedirs(directory, exist_ok=True)
-                    
-                with open(temp_file_path, 'wb') as temp_file:
-                    temp_file.write(file_contents)
-
-                if not os.path.exists(temp_file_path):
-                    raise Exception(f"Temporary file was not created successfully: {temp_file_path}")
-
-                # Compute the hash values for the extracted file
-                file_md5, file_sha256, file_sha512 = get_hash_values(temp_file_path)
+                # Hash the entry directly from the archive, block by block
+                with tar.extractfile(member) as extracted_file:
+                    file_md5, file_sha256, file_sha512 = get_hash_values_from_stream(extracted_file)
 
                 # Relative path for the file in the inventory
                 relative_file_path = os.path.join(version, member.name)
@@ -844,9 +817,6 @@ def update_inventory(identifier, version, aip_path, archive_file, action):
                 # Update manifest and state in inventory_content.json
                 inventory_content_json["manifest"][file_sha512] = [relative_file_path]
                 inventory_content_json["versions"][version]["state"][file_sha512] = [relative_file_path]
-
-                # Clean up the temporary file
-                os.remove(temp_file_path)
 
     # Save the updated inventory_content.json
     with open(inventory_content_file_path, 'w', encoding="utf-8") as inventory_content_file:
