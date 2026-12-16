@@ -5,6 +5,6 @@ echo "Starting celery ..."
 # time: 1800 => 30 minutes maximum task runtime
 source ./venv/bin/activate
 # Memory limits
-celery -A earkweb.celery worker --pool prefork -Ofair --concurrency=2 \
+exec celery -A earkweb.celery worker --pool prefork -Ofair --concurrency=2 \
     --max-tasks-per-child=50 --max-memory-per-child=1000000 \
     --time-limit=1860 --soft-time-limit=1800 --loglevel=debug
