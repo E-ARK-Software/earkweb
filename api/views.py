@@ -394,7 +394,9 @@ def do_working_dir_file_resource(request, uid, ip_sub_file_path):
     Retrieve file resource
     """
     if request.method == 'GET':
-        file_path = os.path.join(config_path_work, uid, ip_sub_file_path)
+        file_path = resolve_inside(os.path.join(config_path_work, uid), ip_sub_file_path)
+        if file_path is None:
+            return HttpResponseForbidden("Invalid file path")
         return read_file(file_path)
     elif request.method == 'DELETE':
         try:
@@ -411,7 +413,9 @@ def do_working_dir_file_resource(request, uid, ip_sub_file_path):
                 if ip_sub_file_path.startswith("/"):
                     msg = "File path should be relative to the working directory. Please omit leading slash."
                     return HttpResponseBadRequest({"message": msg})
-                file = os.path.join(config_path_work, ip.uid, ip_sub_file_path)
+                file = resolve_inside(os.path.join(config_path_work, ip.uid), ip_sub_file_path)
+                if file is None:
+                    return HttpResponseForbidden("Invalid file path")
                 if not os.path.exists(file):
                     return HttpResponseNotFound("File not found in working directory")
                 if os.path.isdir(file):
@@ -449,8 +453,8 @@ def reception_file_resource(request, ip_sub_file_path):
 
     Retrieve file resource
     """
-    file_path = os.path.join(config_path_reception, ip_sub_file_path)
-    if not file_path.startswith(config_path_reception):
+    file_path = resolve_inside(config_path_reception, ip_sub_file_path)
+    if file_path is None:
         return HttpResponseForbidden({"message": "Invalid file path"})
     if request.method == 'GET':
         return read_file(file_path)
@@ -493,13 +497,15 @@ def do_storage_file_resource(request, identifier, ip_sub_file_path):
     access_path, version = resolve_storage_path(identifier)
 
     if ip_sub_file_path == "inventory.json":
-        file_path = os.path.join(access_path, ip_sub_file_path)
+        file_path = resolve_inside(access_path, ip_sub_file_path)
     else:
         version_pattern = re.compile(r'^v\d{5}')
         if bool(version_pattern.match(ip_sub_file_path)):
-            file_path = os.path.join(access_path, ip_sub_file_path)
+            file_path = resolve_inside(access_path, ip_sub_file_path)
         else:
-            file_path = os.path.join(access_path, version, ip_sub_file_path)
+            file_path = resolve_inside(os.path.join(access_path, version), ip_sub_file_path)
+    if file_path is None:
+        return HttpResponseForbidden("Invalid file path")
 
     metadata = read_package_metadata(identifier)
     if metadata is None:
@@ -539,6 +545,28 @@ def do_storage_file_resource(request, identifier, ip_sub_file_path):
         return response
 
     return read_file(file_path)
+
+
+def resolve_inside(base_dir, relative_path):
+    """
+    Join a path taken from a request to a base directory, and refuse it when it
+    leads outside that directory (e.g. via '..', an absolute path or a symlink).
+
+    Parameters:
+    base_dir (str): Directory the request is confined to.
+    relative_path (str): Path from the request, relative to base_dir.
+
+    Returns:
+    str: The joined, normalised path, or None if it lies outside base_dir.
+    """
+    base = os.path.abspath(base_dir)
+    target = os.path.abspath(os.path.join(base, relative_path))
+    # Compare the real locations too, so a symlink cannot point outside.
+    real_base = os.path.realpath(base)
+    if os.path.commonpath([real_base, os.path.realpath(target)]) != real_base:
+        logger.warning("Refused path outside %s: %s", base, relative_path)
+        return None
+    return target
 
 
 def x_accel_response(file_path, mime, as_attachment=False):
@@ -659,10 +687,12 @@ def package_entry_from_backend(_, identifier, entry):
         dpts = PairtreeStorage(config_path_storage)
         safe_file_name = from_safe_filename(identifier)
         base_path = dpts.get_object_path(safe_file_name)
-        file_path = os.path.join(base_path, entry)
+        file_path = resolve_inside(base_path, entry)
+        if file_path is None:
+            return JsonResponse({"message": "Invalid entry path"}, status=403)
 
         # Check if the file exists
-        if not os.path.exists(file_path):
+        if not os.path.isfile(file_path):
             return JsonResponse(
                 {"message": f"Entry {entry} does not exist in archival package '{identifier}'"}, status=404
             )
